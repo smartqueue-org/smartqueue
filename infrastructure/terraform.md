@@ -124,22 +124,31 @@ fails if the demo assignment conflicts with an existing active assignment.
    **Paused Demo Queue**. Use a Clerk visitor test account to join the open
    queue when checking notification delivery.
 
-## Bootstrap the first SuperAdmin
+## Bootstrap SuperAdmins
 
-Choose a Clerk account with a verified primary email. Add the secret key for
-that same Clerk instance to Key Vault as `clerk-bootstrap-secret-key`.
-After ProfileApi has applied its database migrations, push an image containing the
-bootstrap command, set `superadmin_bootstrap_image_tag` to that image tag, and set
-`superadmin_clerk_user_id` to the chosen account's Clerk ID. Keep the existing
-deployment inputs when planning.
+Choose Clerk accounts with verified primary emails. Keep the secret key for that
+Clerk instance in Key Vault as `clerk-bootstrap-secret-key`. Push a ProfileApi
+image that supports email-based bootstrap and set its tag and the Clerk emails
+in your local Terraform inputs.
 
-Apply the plan and manually run `profile-api-bootstrap-superadmin` once. The
-job creates the matching profile from Clerk if missing and promotes it in
-PostgreSQL. It succeeds if the profile is already a SuperAdmin and rejects a
-different promotion if another SuperAdmin already exists. Confirm the role
-with `GET /api/userprofiles/me`. Keep the job configured if you need to run it
-again after initializing or restoring the database. Start it after migrations
-have finished.
+```hcl
+superadmin_bootstrap_image_tag = "superadmin-bootstrap-2"
+superadmin_clerk_emails        = ["first@example.com", "second@example.com"]
+```
+
+The job resolves each address to exactly one Clerk account with that verified
+primary email. You can also designate accounts by `superadmin_clerk_user_ids`
+or the legacy `superadmin_clerk_user_id`. Keep the other existing deployment
+inputs when planning.
+
+After applying the plan and letting ProfileApi finish its migrations, run
+`bootstrap-superadmin` in **Configure Azure deployment**. The job creates missing
+profiles from Clerk and grants all configured accounts the SuperAdmin role in one
+transaction. Re-running it succeeds when all configured accounts already have
+the role. If the database has a SuperAdmin and a configured account still needs
+promotion, an existing SuperAdmin can grant the role from **Registered Users**.
+Keep the list in the deployment inputs so the same accounts can be restored on
+the next fresh database.
 
 ## Deploy backend images from GitHub Actions
 

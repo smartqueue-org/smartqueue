@@ -117,12 +117,18 @@ if (args.Contains("--bootstrap-superadmin"))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<ProfileDbContext>();
+    var clerkUserIds = app.Configuration.GetSection("Bootstrap:SuperAdminClerkUserIds").Get<string[]>() ?? [];
+    var legacyClerkUserId = app.Configuration["Bootstrap:SuperAdminClerkUserId"];
+    if (!string.IsNullOrEmpty(legacyClerkUserId))
+        clerkUserIds = [legacyClerkUserId, .. clerkUserIds];
+
     await SuperAdminBootstrap.PromoteAsync(
         db,
         scope.ServiceProvider.GetRequiredService<ClerkUserClient>(),
-        app.Configuration["Bootstrap:SuperAdminClerkUserId"],
+        clerkUserIds,
+        app.Configuration.GetSection("Bootstrap:SuperAdminClerkEmails").Get<string[]>() ?? [],
         app.Configuration["Bootstrap:ClerkSecretKey"]);
-    app.Logger.LogInformation("The designated SuperAdmin profile is ready.");
+    app.Logger.LogInformation("The designated SuperAdmin profiles are ready.");
     return;
 }
 

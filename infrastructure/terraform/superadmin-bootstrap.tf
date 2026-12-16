@@ -5,9 +5,33 @@ variable "superadmin_bootstrap_image_tag" {
 }
 
 variable "superadmin_clerk_user_id" {
-  description = "Clerk ID of the account to bootstrap as the first SuperAdmin."
+  description = "Legacy Clerk user ID included alongside superadmin_clerk_user_ids when set."
   type        = string
   default     = ""
+}
+
+variable "superadmin_clerk_user_ids" {
+  description = "Clerk user IDs to bootstrap as SuperAdmins on a new database."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for id in var.superadmin_clerk_user_ids : can(regex("^user_[A-Za-z0-9]+$", id))])
+    error_message = "Provide exact Clerk user IDs starting with user_."
+  }
+}
+
+variable "superadmin_clerk_emails" {
+  description = "Verified primary Clerk email addresses to bootstrap as SuperAdmins on a new database."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for email in var.superadmin_clerk_emails : can(regex("^[^@\\s]+@[^@\\s]+$", email))])
+    error_message = "Provide email addresses without display names or surrounding whitespace."
+  }
 }
 
 resource "azurerm_container_app_job" "superadmin_bootstrap" {
@@ -72,6 +96,22 @@ resource "azurerm_container_app_job" "superadmin_bootstrap" {
         value = var.superadmin_clerk_user_id
       }
 
+      dynamic "env" {
+        for_each = var.superadmin_clerk_user_ids
+        content {
+          name  = "Bootstrap__SuperAdminClerkUserIds__${env.key}"
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.superadmin_clerk_emails
+        content {
+          name  = "Bootstrap__SuperAdminClerkEmails__${env.key}"
+          value = env.value
+        }
+      }
+
       env {
         name        = "Bootstrap__ClerkSecretKey"
         secret_name = "clerk-bootstrap-key"
@@ -81,8 +121,12 @@ resource "azurerm_container_app_job" "superadmin_bootstrap" {
 
   lifecycle {
     precondition {
-      condition     = var.deploy_apis && can(regex("^user_[A-Za-z0-9]+$", var.superadmin_clerk_user_id))
-      error_message = "The bootstrap job requires the API deployment settings and an exact Clerk user ID."
+      condition = var.deploy_apis && (
+        var.superadmin_clerk_user_id == ""
+        ? length(var.superadmin_clerk_user_ids) + length(var.superadmin_clerk_emails) > 0
+        : can(regex("^user_[A-Za-z0-9]+$", var.superadmin_clerk_user_id))
+      )
+      error_message = "The bootstrap job requires the API deployment settings and at least one Clerk user ID or email address."
     }
   }
 
