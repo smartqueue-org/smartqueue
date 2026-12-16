@@ -38,19 +38,10 @@ internal static class SuperAdminBootstrap
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync();
-        // Check for existing admins under the same lock as the promotions.
+        // Serialize profile creation and promotions across bootstrap executions.
         await db.Database.ExecuteSqlRawAsync("LOCK TABLE profile.user_profiles IN SHARE ROW EXCLUSIVE MODE");
 
         var profiles = await targetProfiles.ToDictionaryAsync(user => user.ClerkUserId!);
-        if (profiles.Count == clerkUserIds.Length && profiles.Values.All(profile => profile.Role == UserRole.SuperAdmin))
-        {
-            await transaction.CommitAsync();
-            return;
-        }
-
-        if (await db.UserProfiles.AnyAsync(user => user.Role == UserRole.SuperAdmin))
-            throw new InvalidOperationException("A SuperAdmin already exists. Use the SuperAdmin dashboard to grant additional roles.");
-
         var newEmails = new HashSet<string>(StringComparer.Ordinal);
         foreach (var clerkUserId in clerkUserIds)
         {
