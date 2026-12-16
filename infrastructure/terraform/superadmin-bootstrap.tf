@@ -11,7 +11,7 @@ variable "superadmin_clerk_user_id" {
 }
 
 variable "superadmin_clerk_user_ids" {
-  description = "Clerk user IDs to bootstrap as SuperAdmins on a new database."
+  description = "Clerk user IDs to grant SuperAdmin access when the bootstrap job runs."
   type        = list(string)
   default     = []
   nullable    = false
@@ -23,7 +23,7 @@ variable "superadmin_clerk_user_ids" {
 }
 
 variable "superadmin_clerk_emails" {
-  description = "Verified primary Clerk email addresses to bootstrap as SuperAdmins on a new database."
+  description = "Verified primary Clerk emails to grant SuperAdmin access when the bootstrap job runs."
   type        = list(string)
   default     = []
   nullable    = false

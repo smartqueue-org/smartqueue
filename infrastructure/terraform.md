@@ -128,11 +128,11 @@ fails if the demo assignment conflicts with an existing active assignment.
 
 Choose Clerk accounts with verified primary emails. Keep the secret key for that
 Clerk instance in Key Vault as `clerk-bootstrap-secret-key`. Push a ProfileApi
-image that supports email-based bootstrap and set its tag and the Clerk emails
-in your local Terraform inputs.
+image that supports granting SuperAdmin access on existing databases and set its
+tag and the Clerk emails in your local Terraform inputs.
 
 ```hcl
-superadmin_bootstrap_image_tag = "superadmin-bootstrap-2"
+superadmin_bootstrap_image_tag = "superadmin-bootstrap-3"
 superadmin_clerk_emails        = ["first@example.com", "second@example.com"]
 ```
 
@@ -144,11 +144,11 @@ inputs when planning.
 After applying the plan and letting ProfileApi finish its migrations, run
 `bootstrap-superadmin` in **Configure Azure deployment**. The job creates missing
 profiles from Clerk and grants all configured accounts the SuperAdmin role in one
-transaction. Re-running it succeeds when all configured accounts already have
-the role. If the database has a SuperAdmin and a configured account still needs
-promotion, an existing SuperAdmin can grant the role from **Registered Users**.
-Keep the list in the deployment inputs so the same accounts can be restored on
-the next fresh database.
+transaction on either an existing or a fresh database. Accounts must already exist
+in Clerk and can receive access before their first SmartQueue sign-in. Each run
+restores the role for configured accounts and leaves other users' roles intact.
+To remove permanent access for an account, remove it from the deployment inputs,
+apply the updated job configuration, and change its role in the dashboard.
 
 ## Deploy backend images from GitHub Actions
 
@@ -201,8 +201,9 @@ it will sync secrets. Grant it **Reader** on the existing API apps and
    Run `sync-secrets` to write the three values to Key Vault. Run it again
    when those values change.
 2. Deploy the apps and enable the desired jobs in Terraform. Run
-   `bootstrap-superadmin` after a fresh database is provisioned. The workflow
-   waits for ProfileApi health and for the bootstrap job to succeed.
+   `bootstrap-superadmin` after provisioning a fresh database or updating the
+   configured accounts. The workflow waits for ProfileApi health and for the
+   bootstrap job to succeed.
 3. For synthetic data, run `seed-demo` or `bootstrap-and-seed`. The configured
    demo staff user must already have a SmartQueue profile. The workflow checks
    both APIs and runs the ProfileApi seed before the QueueApi seed.
