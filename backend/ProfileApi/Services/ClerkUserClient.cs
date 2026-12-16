@@ -8,16 +8,36 @@ public sealed class ClerkUserClient(HttpClient client)
     internal async Task<ClerkUser> GetAsync(
         string userId, string secretKey, CancellationToken cancellationToken = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"users/{Uri.EscapeDataString(userId)}");
+        var user = await GetAsync<ClerkUser>($"users/{Uri.EscapeDataString(userId)}", secretKey, cancellationToken);
+        return user?.Id == userId
+            ? user
+            : throw new HttpRequestException("Clerk returned an invalid user response.");
+    }
+
+    internal async Task<ClerkUser> GetByVerifiedPrimaryEmailAsync(string email, string secretKey)
+    {
+        const int limit = 100;
+        var users = await GetAsync<ClerkUser[]>($"users?email_address={Uri.EscapeDataString(email)}&limit={limit}",
+            secretKey, CancellationToken.None);
+        if (users is null || users.Length >= limit)
+            throw new HttpRequestException("Clerk returned an incomplete user lookup response.");
+
+        var matches = users.Where(user => string.Equals(user.GetVerifiedPrimaryEmail(), email, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length != 1 || string.IsNullOrEmpty(matches[0].Id))
+            throw new InvalidOperationException($"Expected exactly one Clerk account with '{email}' as its verified primary email.");
+
+        return matches[0];
+    }
+
+    private async Task<T?> GetAsync<T>(string path, string secretKey, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secretKey);
 
         using var response = await client.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
 
-        var user = await response.Content.ReadFromJsonAsync<ClerkUser>(cancellationToken);
-        return user?.Id == userId
-            ? user
-            : throw new HttpRequestException("Clerk returned an invalid user response.");
+        return await response.Content.ReadFromJsonAsync<T>(cancellationToken);
     }
 
     internal sealed record ClerkUser(

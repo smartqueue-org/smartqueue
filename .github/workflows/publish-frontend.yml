@@ -1,0 +1,94 @@
+name: Deploy frontend to Azure
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: azure-deploy
+    concurrency:
+      group: smartqueue-azure-frontend
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ACR_NAME: ${{ vars.ACR_NAME }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+
+    steps:
+      - name: Check out current main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Sign in to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build, push, and deploy the frontend
+        env:
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+        shell: bash
+        run: |
+          : "${ACR_NAME:?Set ACR_NAME on the azure-deploy environment}"
+          : "${AZURE_RESOURCE_GROUP:?Set AZURE_RESOURCE_GROUP on the azure-deploy environment}"
+          : "${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:?Set NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY on the azure-deploy environment}"
+
+          app_hostname() {
+            az containerapp show --resource-group "$AZURE_RESOURCE_GROUP" --name "$1" \
+              --query properties.configuration.ingress.fqdn --output tsv
+          }
+
+          profile_hostname="$(app_hostname profile-api)"
+          queue_hostname="$(app_hostname queue-api)"
+          frontend_hostname="$(app_hostname frontend)"
+          : "${profile_hostname:?ProfileApi ingress URL is unavailable}"
+          : "${queue_hostname:?QueueApi ingress URL is unavailable}"
+          : "${frontend_hostname:?Frontend ingress URL is unavailable}"
+
+          registry="$(az acr show --name "$ACR_NAME" --query loginServer --output tsv)"
+          commit="$(git rev-parse HEAD)"
+          image="$registry/frontend:sha-$commit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+          az acr login --name "$ACR_NAME"
+          docker build --platform linux/amd64 \
+            --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY \
+            --build-arg "NEXT_PUBLIC_PROFILE_API_URL=https://$profile_hostname" \
+            --build-arg "NEXT_PUBLIC_QUEUE_API_URL=https://$queue_hostname" \
+            --tag "$image" frontend
+          docker push "$image"
+
+          revision="$(az containerapp update --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name frontend --image "$image" --query properties.latestRevisionName --output tsv)"
+          : "${revision:?Azure did not return a frontend revision}"
+
+          ready=""
+          for attempt in {1..30}; do
+            ready="$(az containerapp show --resource-group "$AZURE_RESOURCE_GROUP" --name frontend \
+              --query properties.latestReadyRevisionName --output tsv)"
+            if [[ "$revision" == "$ready" ]]; then
+              break
+            fi
+            sleep 10
+          done
+
+          if [[ "$revision" != "$ready" ]]; then
+            echo "Frontend revision $revision did not become ready." >&2
+            exit 1
+          fi
+
+          curl --fail --silent --show-error --retry 3 --max-time 30 --output /dev/null "https://$frontend_hostname/"
+          printf 'Image `%s` deployed as revision `%s`.\n\nhttps://%s/\n' \
+            "$image" "$revision" "$frontend_hostname" >> "$GITHUB_STEP_SUMMARY"
