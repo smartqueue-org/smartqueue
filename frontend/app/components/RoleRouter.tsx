@@ -67,8 +67,8 @@ export default function RoleRouter({ children }: { children: ReactNode }) {
   const dashboard = result && "dashboard" in result ? result.dashboard : null;
   const error = result && "error" in result ? result.error : null;
   const required = requiredDashboard(pathname);
-  const requiresSignIn = required !== null || pathname === "/profile" || pathname === "/dashboard";
-  const isLanding = pathname === "/" || pathname === "/auth" || pathname === "/dashboard";
+  const requiresSignIn = required !== null || pathname === "/profile";
+  const isLanding = pathname === "/" || pathname === "/auth";
   let redirectTo: string | null = null;
   if (isLoaded && !isSignedIn && requiresSignIn) redirectTo = "/auth";
   if (dashboard && (isLanding || (required && required !== dashboard))) redirectTo = dashboard;
@@ -93,7 +93,7 @@ export default function RoleRouter({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <Navbar/>
+      <Navbar dashboard={dashboard} />
       {page}
     </>
   );

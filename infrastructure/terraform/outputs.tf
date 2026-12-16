@@ -8,6 +8,10 @@ output "api_urls" {
   }
 }
 
+output "frontend_url" {
+  value = local.frontend_url
+}
+
 output "postgresql_fqdn" {
   value = azurerm_postgresql_flexible_server.staging.fqdn
 }

@@ -15,6 +15,7 @@ export function dashboardFor(
 
 export function requiredDashboard(pathname: string): DashboardPath | null {
   switch (pathname.split("/")[1]) {
+    case "dashboard":
     case "services":
     case "ticket":
       return "/services";

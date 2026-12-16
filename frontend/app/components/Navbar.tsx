@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useUser, useClerk, useAuth } from "@clerk/nextjs";
+import { useUser, useClerk } from "@clerk/nextjs";
 import {
   Menu,
   X,
@@ -13,90 +13,26 @@ import {
   LayoutDashboard,
 } from "lucide-react";
 
-import {
-  getAdminProfile,
-  getMyOrganizationMemberships,
-} from "@/app/libs/api/admin";
+import type { DashboardPath } from "../libs/dashboard-access";
 
-function NavbarContent() {
+const dashboardLabels: Record<DashboardPath, string> = {
+  "/services": "Live Queues",
+  "/staff": "Staff Desk",
+  "/admin": "Administration",
+  "/superadmin": "Super Admin",
+};
+
+function NavbarContent({ dashboard }: { dashboard: DashboardPath | null }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
   const pathname = usePathname();
   const router = useRouter();
-
   const { isLoaded, isSignedIn, user } = useUser();
   const { signOut } = useClerk();
-  const { getToken, userId } = useAuth();
 
-  const [permissions, setPermissions] = useState({
-    staff: false,
-    admin: false,
-    superAdmin: false,
-  });
-
-  // Retrieve actual permissions from ProfileApi
-  useEffect(() => {
-    let cancelled = false;
-
-    setPermissions({
-      staff: false,
-      admin: false,
-      superAdmin: false,
-    });
-
-    if (!isLoaded || !isSignedIn || pathname === "/auth") {
-      return;
-    }
-
-    async function loadPermissions() {
-      try {
-        const token = await getToken();
-
-        if (!token) return;
-
-        const profile = await getAdminProfile(token);
-
-        if (cancelled) return;
-
-        // Global SuperAdmin
-        if (profile.role === 3) {
-          setPermissions({
-            staff: false,
-            admin: false,
-            superAdmin: true,
-          });
-
-          return;
-        }
-
-        // Organization-specific permissions
-        const memberships =
-            await getMyOrganizationMemberships(profile.id, token);
-
-        if (!cancelled) {
-          setPermissions({
-            staff: memberships.some(
-                m => m.role === 1 || m.role === 2
-            ),
-            admin: memberships.some(
-                m => m.role === 2
-            ),
-            superAdmin: false,
-          });
-        }
-      } catch (error) {
-        if (!cancelled) {
-          console.error("Failed to load permissions:", error);
-        }
-      }
-    }
-
-    void loadPermissions();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isLoaded, isSignedIn, getToken, userId, pathname]);
+  const links: { href: string; label: string }[] = dashboard
+    ? [{ href: dashboard, label: dashboardLabels[dashboard] }]
+    : [];
+  if (dashboard === "/services") links.push({ href: "/dashboard", label: "My Tickets" });
 
   const handleLogout = async () => {
     await signOut();
@@ -115,7 +51,7 @@ function NavbarContent() {
 
             {/* Brand Logo */}
             <div className="flex items-center">
-              <Link href="/services" className="flex items-center gap-2">
+              <Link href={dashboard ?? "/"} className="flex items-center gap-2">
                 <div className="bg-blue-600 text-white p-1.5 rounded-lg">
                   <Ticket className="h-6 w-6" />
                 </div>
@@ -129,52 +65,14 @@ function NavbarContent() {
             {/* Desktop Navigation */}
             <div className="hidden md:flex md:items-center md:space-x-6">
 
-              <Link
-                  href="/services"
-                  className={`text-sm ${isActive("/services")}`}
-              >
-                Live Queues
-              </Link>
-
               {isLoaded && isSignedIn && user ? (
                   <>
-                    <Link
-                        href="/dashboard"
-                        className={`text-sm ${isActive("/dashboard")}`}
-                    >
-                      My Tickets
-                    </Link>
-
-                    {/* Staff Desk */}
-                    {permissions.staff && (
-                        <Link
-                            href="/staff"
-                            className={`flex items-center gap-1 text-sm ${isActive("/staff")}`}
-                        >
-                          <LayoutDashboard className="h-4 w-4" />
-                          Staff Desk
+                    {links.map(({ href, label }) => (
+                        <Link key={href} href={href} className={`flex items-center gap-1 text-sm ${isActive(href)}`}>
+                          {href === "/staff" && <LayoutDashboard className="h-4 w-4" />}
+                          {label}
                         </Link>
-                    )}
-
-                    {/* Organization Administration */}
-                    {permissions.admin && (
-                        <Link
-                            href="/admin"
-                            className={`text-sm ${isActive("/admin")}`}
-                        >
-                          Administration
-                        </Link>
-                    )}
-
-                    {/* SuperAdmin */}
-                    {permissions.superAdmin && (
-                        <Link
-                            href="/superadmin"
-                            className={`text-sm ${isActive("/superadmin")}`}
-                        >
-                          Super Admin
-                        </Link>
-                    )}
+                    ))}
 
                     <div className="h-5 w-px bg-gray-200" />
 
@@ -238,53 +136,18 @@ function NavbarContent() {
         {mobileMenuOpen && (
             <div className="md:hidden bg-white border-b border-gray-200 px-4 pt-2 pb-4 space-y-2">
 
-              <Link
-                  href="/services"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="block py-2 text-base font-medium text-gray-700"
-              >
-                Live Queues
-              </Link>
-
               {isLoaded && isSignedIn && user ? (
                   <>
-                    <Link
-                        href="/dashboard"
-                        onClick={() => setMobileMenuOpen(false)}
-                        className="block py-2 text-base font-medium text-gray-700"
-                    >
-                      My Tickets
-                    </Link>
-
-                    {permissions.staff && (
+                    {links.map(({ href, label }) => (
                         <Link
-                            href="/staff"
+                            key={href}
+                            href={href}
                             onClick={() => setMobileMenuOpen(false)}
                             className="block py-2 text-base font-medium text-gray-700"
                         >
-                          Staff Desk
+                          {label}
                         </Link>
-                    )}
-
-                    {permissions.admin && (
-                        <Link
-                            href="/admin"
-                            onClick={() => setMobileMenuOpen(false)}
-                            className="block py-2 text-base font-medium text-gray-700"
-                        >
-                          Administration
-                        </Link>
-                    )}
-
-                    {permissions.superAdmin && (
-                        <Link
-                            href="/superadmin"
-                            onClick={() => setMobileMenuOpen(false)}
-                            className="block py-2 text-base font-medium text-gray-700"
-                        >
-                          Super Admin
-                        </Link>
-                    )}
+                    ))}
 
                     <Link
                         href="/profile"
@@ -322,14 +185,14 @@ function NavbarContent() {
   );
 }
 
-export default function Navbar() {
+export default function Navbar({ dashboard }: { dashboard: DashboardPath | null }) {
   return (
       <Suspense
           fallback={
             <div className="h-16 w-full bg-white border-b border-gray-200" />
           }
       >
-        <NavbarContent />
+        <NavbarContent dashboard={dashboard} />
       </Suspense>
   );
 }

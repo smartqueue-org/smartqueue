@@ -112,6 +112,14 @@ resource "azurerm_container_app" "api" {
       }
 
       dynamic "env" {
+        for_each = local.deploy_frontend ? [local.frontend_url] : []
+        content {
+          name  = "Cors__AllowedOrigins__0"
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
         for_each = each.key == "profile-api" ? [1] : []
         content {
           name        = "Clerk__SecretKey"

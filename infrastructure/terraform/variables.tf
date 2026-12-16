@@ -10,6 +10,18 @@ variable "api_image_tag" {
   default     = ""
 }
 
+variable "frontend_image_tag" {
+  description = "Registry tag for the frontend image. Leave empty to omit the frontend from the deployment."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = var.frontend_image_tag == "" || can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.frontend_image_tag))
+    error_message = "Provide a valid Docker image tag or leave it empty."
+  }
+}
+
 variable "clerk_authority" {
   description = "HTTPS issuer URL for the staging Clerk instance."
   type        = string
