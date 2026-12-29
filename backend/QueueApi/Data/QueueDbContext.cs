@@ -23,10 +23,26 @@ public class QueueDbContext : DbContext
     public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
 
     public DbSet<Notification> Notifications => Set<Notification>();
+    
+    public DbSet<OrganizationDeletion> OrganizationDeletions
+        => Set<OrganizationDeletion>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("queue");
+        
+        modelBuilder.Entity<OrganizationDeletion>(entity =>
+        {
+            entity.ToTable("organization_deletions");
+
+            entity.HasKey(x => x.OrganizationId);
+
+            entity.Property(x => x.RequestedAt)
+                .IsRequired();
+
+            entity.HasIndex(x => x.RequestedAt)
+                .HasFilter("\"CompletedAt\" IS NULL");
+        });
 
         // QUEUES
         modelBuilder.Entity<Queue>(entity =>

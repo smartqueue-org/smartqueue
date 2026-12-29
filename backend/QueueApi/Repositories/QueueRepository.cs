@@ -4,19 +4,24 @@ using QueueApi.DTOs;
 using QueueApi.Infrastructure;
 using QueueApi.Models;
 using QueueApi.Repositories.Interfaces;
+using QueueApi.Services;
 
 namespace QueueApi.Repositories;
 
 public class QueueRepository : IQueueRepository
 {
     private readonly QueueDbContext _context;
+    private readonly IProfileLookup _profiles;
 
     private const double DefaultServiceMinutes = 5;
     private const int ServiceTimeSampleSize = 20;
 
-    public QueueRepository(QueueDbContext context)
+    public QueueRepository(
+        QueueDbContext context,
+        IProfileLookup profiles)
     {
         _context = context;
+        _profiles = profiles;
     }
 
     public async Task<WaitEstimateResponse> GetWaitEstimateAsync(Queue queue)
@@ -43,16 +48,26 @@ public class QueueRepository : IQueueRepository
                 x.CompletedAt != null)
             .OrderByDescending(x => x.CompletedAt)
             .Take(ServiceTimeSampleSize)
-            .Select(x => new { x.ServiceStartedAt, x.CompletedAt })
+            .Select(x => new
+            {
+                x.ServiceStartedAt,
+                x.CompletedAt
+            })
             .ToListAsync();
 
         var averageServiceMinutes = recentServices.Count == 0
             ? DefaultServiceMinutes
-            : recentServices.Average(x => (x.CompletedAt!.Value - x.ServiceStartedAt!.Value).TotalMinutes);
+            : recentServices.Average(x =>
+                (x.CompletedAt!.Value -
+                 x.ServiceStartedAt!.Value).TotalMinutes);
 
-        int? estimatedWaitMinutes = queue.IsOpen && activeCounters > 0
-            ? (int)Math.Ceiling(Math.Ceiling((double)waitingCount / activeCounters) * averageServiceMinutes)
-            : null;
+        int? estimatedWaitMinutes =
+            queue.IsOpen && activeCounters > 0
+                ? (int)Math.Ceiling(
+                    Math.Ceiling(
+                        (double)waitingCount / activeCounters)
+                    * averageServiceMinutes)
+                : null;
 
         return new WaitEstimateResponse
         {
@@ -60,7 +75,8 @@ public class QueueRepository : IQueueRepository
             IsOpen = queue.IsOpen,
             WaitingCount = waitingCount,
             ActiveCounters = activeCounters,
-            AverageServiceMinutes = Math.Round(averageServiceMinutes, 1),
+            AverageServiceMinutes = Math.Round(
+                averageServiceMinutes, 1),
             ServiceTimeSampleCount = recentServices.Count,
             EstimatedWaitMinutes = estimatedWaitMinutes
         };
@@ -71,7 +87,8 @@ public class QueueRepository : IQueueRepository
         var query = _context.Queues.AsNoTracking();
 
         if (organizationId is not null)
-            query = query.Where(x => x.OrganizationId == organizationId);
+            query = query.Where(
+                x => x.OrganizationId == organizationId);
 
         return await query
             .OrderBy(x => x.Name)
@@ -87,34 +104,52 @@ public class QueueRepository : IQueueRepository
 
     public async Task<Queue> CreateAsync(Queue queue)
     {
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-        // Use the same transaction lock as ProfileApi when it deletes the organization.
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync();
+
+        // Serialize queue creation for the same organization.
         await _context.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT pg_advisory_xact_lock(hashtextextended('smartqueue.organization:' || CAST({queue.OrganizationId} AS text), 0))
+            SELECT pg_advisory_xact_lock(
+                hashtextextended(
+                    'smartqueue.organization:' ||
+                    CAST({queue.OrganizationId} AS text), 0
+                )
+            )
             """);
+        
+        var deletionExists = await _context.OrganizationDeletions
+            .AnyAsync(x => x.OrganizationId == queue.OrganizationId);
 
-        var organizationExists = await _context.Database.SqlQuery<bool>($"""
-            SELECT EXISTS (SELECT 1 FROM profile.organizations WHERE "Id" = {queue.OrganizationId}) AS "Value"
-            """).SingleAsync();
+        if (deletionExists)
+            throw new ConflictException(
+                "The organization is being deleted or has already been deleted.");
 
-        if (!organizationExists)
-            throw new ConflictException("The organization no longer exists.");
+        var organizationName =
+            await _profiles.GetOrganizationNameAsync(
+                queue.OrganizationId);
+
+        if (organizationName is null)
+            throw new ConflictException(
+                "The organization no longer exists.");
 
         var nameTaken = await _context.Queues.AnyAsync(x =>
             x.OrganizationId == queue.OrganizationId &&
             x.Name == queue.Name);
 
         if (nameTaken)
-            throw new ConflictException("A queue with this name already exists for the organization.");
+            throw new ConflictException(
+                "A queue with this name already exists for the organization.");
 
         var prefixTaken = await _context.Queues.AnyAsync(x =>
             x.OrganizationId == queue.OrganizationId &&
             x.TicketPrefix == queue.TicketPrefix);
 
         if (prefixTaken)
-            throw new ConflictException("This ticket prefix is already used by the organization.");
+            throw new ConflictException(
+                "This ticket prefix is already used by the organization.");
 
         _context.Queues.Add(queue);
+
         await RepositorySave.SaveChangesAsync(_context);
         await transaction.CommitAsync();
 
@@ -135,7 +170,8 @@ public class QueueRepository : IQueueRepository
             x.Name == queue.Name);
 
         if (nameTaken)
-            throw new ConflictException("A queue with this name already exists for the organization.");
+            throw new ConflictException(
+                "A queue with this name already exists for the organization.");
 
         existing.Name = queue.Name;
         existing.Description = queue.Description;
@@ -154,6 +190,7 @@ public class QueueRepository : IQueueRepository
             return false;
 
         existing.IsOpen = isOpen;
+
         await RepositorySave.SaveChangesAsync(_context);
 
         return true;
@@ -168,6 +205,7 @@ public class QueueRepository : IQueueRepository
             return false;
 
         _context.Queues.Remove(existing);
+
         await RepositorySave.SaveChangesAsync(_context);
 
         return true;

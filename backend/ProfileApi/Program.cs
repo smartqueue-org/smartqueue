@@ -1,16 +1,22 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using ProfileApi.Services;
 using ProfileApi.Data;
+using ProfileApi.Infrastructure;
+using ProfileApi.Messaging;
 using ProfileApi.Repositories;
 using ProfileApi.Repositories.Interfaces;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Controllers
-builder.Services.AddControllers();
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add(new ApiExceptionFilter());
+});
 
 // CORS
 const string FrontendCorsPolicy = "Frontend";
@@ -50,11 +56,16 @@ builder.Services
             ValidateIssuerSigningKey = true,
             NameClaimType = "sub"
         };
-    });
+    })
+    .AddScheme<AuthenticationSchemeOptions, InternalApiAuthenticationHandler>(
+        InternalApiAuthenticationHandler.SchemeName,
+        _ => { });
 
 builder.Services.AddAuthorization();
 
 builder.Services.AddHealthChecks();
+
+builder.Services.AddHostedService<MembershipOutboxProcessor>();
 
 // Swagger
 builder.Services.AddEndpointsApiExplorer();
@@ -104,6 +115,35 @@ builder.Services.AddHttpClient<ClerkUserClient>(client =>
     client.Timeout = TimeSpan.FromSeconds(15);
 });
 
+builder.Services.AddHttpClient<IQueueLookup, QueueLookup>(client =>
+    {
+        var baseUrl =
+            builder.Configuration["Services:QueueApi:BaseUrl"];
+
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            throw new InvalidOperationException(
+                "Services:QueueApi:BaseUrl is missing.");
+
+        var apiKey =
+            builder.Configuration["InternalApi:ApiKey"];
+
+        if (string.IsNullOrWhiteSpace(apiKey))
+            throw new InvalidOperationException(
+                "InternalApi:ApiKey is missing.");
+
+        client.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
+
+        client.Timeout = TimeSpan.FromSeconds(10);
+
+        client.DefaultRequestHeaders.Add(
+            InternalApiAuthenticationHandler.HeaderName,
+            apiKey);
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+    {
+        AllowAutoRedirect = false
+    });
+
 // Repositories
 builder.Services.AddScoped<IUserProfileRepository, UserProfileRepository>();
 builder.Services.AddScoped<IOrganizationRepository, OrganizationRepository>();
@@ -119,6 +159,7 @@ if (args.Contains("--bootstrap-superadmin"))
     var db = scope.ServiceProvider.GetRequiredService<ProfileDbContext>();
     var clerkUserIds = app.Configuration.GetSection("Bootstrap:SuperAdminClerkUserIds").Get<string[]>() ?? [];
     var legacyClerkUserId = app.Configuration["Bootstrap:SuperAdminClerkUserId"];
+
     if (!string.IsNullOrEmpty(legacyClerkUserId))
         clerkUserIds = [legacyClerkUserId, .. clerkUserIds];
 
@@ -128,6 +169,7 @@ if (args.Contains("--bootstrap-superadmin"))
         clerkUserIds,
         app.Configuration.GetSection("Bootstrap:SuperAdminClerkEmails").Get<string[]>() ?? [],
         app.Configuration["Bootstrap:ClerkSecretKey"]);
+
     app.Logger.LogInformation("The designated SuperAdmin profiles are ready.");
     return;
 }
@@ -136,7 +178,11 @@ if (args.Contains("--seed-demo"))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<ProfileDbContext>();
-    await DemoDbSeeder.SeedAsync(db, app.Configuration["DemoSeed:StaffClerkUserId"]);
+
+    await DemoDbSeeder.SeedAsync(
+        db,
+        app.Configuration["DemoSeed:StaffClerkUserId"]);
+
     app.Logger.LogInformation("Demo organization and staff membership are ready.");
     return;
 }

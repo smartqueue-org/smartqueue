@@ -1,12 +1,14 @@
 services:
   postgres:
+    networks:
+      - queue-db-network
     image: postgres:17
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -14,9 +16,29 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+      
+  profile-postgres:
+    networks:
+      - profile-db-network
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${PROFILE_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${PROFILE_POSTGRES_PASSWORD}
+      POSTGRES_DB: ${PROFILE_POSTGRES_DB}
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - profile_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   # Storage backend required by the Service Bus emulator
   servicebus-sql:
+    networks:
+      - servicebus-network
     image: mcr.microsoft.com/mssql/server:2022-latest
     environment:
       ACCEPT_EULA: "Y"
@@ -33,6 +55,9 @@ services:
       start_period: 20s
 
   servicebus:
+    networks:
+      - application-network
+      - servicebus-network
     image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
     volumes:
       - ./servicebus/Config.json:/ServiceBus_Emulator/ConfigFiles/Config.json
@@ -45,8 +70,11 @@ services:
     depends_on:
       servicebus-sql:
         condition: service_healthy
-
+        
   queue-api:
+    networks:
+      - application-network
+      - queue-db-network
     build:
       context: ../backend
       dockerfile: QueueApi/Dockerfile
@@ -57,6 +85,8 @@ services:
       ConnectionStrings__QueueDb: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
       ServiceBus__ConnectionString: "Endpoint=sb://servicebus;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;"
       Clerk__Authority: ${CLERK_AUTHORITY:?Set CLERK_AUTHORITY in .env}
+      Services__ProfileApi__BaseUrl: "http://profile-api:8080"
+      InternalApi__ApiKey: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env}
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,6 +94,9 @@ services:
         condition: service_started
 
   profile-api:
+    networks:
+      - application-network
+      - profile-db-network
     build:
       context: ../backend
       dockerfile: ProfileApi/Dockerfile
@@ -71,14 +104,19 @@ services:
       - "5002:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__ProfileDb: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      ConnectionStrings__ProfileDb: "Host=profile-postgres;Port=5432;Database=${PROFILE_POSTGRES_DB};Username=${PROFILE_POSTGRES_USER};Password=${PROFILE_POSTGRES_PASSWORD}"
       Clerk__Authority: ${CLERK_AUTHORITY:?Set CLERK_AUTHORITY in .env}
       Clerk__SecretKey: ${CLERK_SECRET_KEY:-}
+      Services__QueueApi__BaseUrl: "http://queue-api:8080"
+      InternalApi__ApiKey: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env}
     depends_on:
-      postgres:
+      profile-postgres:
         condition: service_healthy
 
   notification-worker:
+    networks:
+      - application-network
+      - queue-db-network
     build:
       context: ../backend
       dockerfile: NotificationWorker/Dockerfile
@@ -97,6 +135,8 @@ services:
         condition: service_started
 
   frontend:
+    networks:
+      - application-network
     build:
       context: ../frontend
       dockerfile: Dockerfile
@@ -115,3 +155,28 @@ services:
 
 volumes:
   postgres_data:
+  profile_postgres_data:
+
+networks:
+
+  application-network:
+
+    driver: bridge
+
+  profile-db-network:
+
+    driver: bridge
+
+    internal: true
+
+  queue-db-network:
+
+    driver: bridge
+
+    internal: true
+
+  servicebus-network:
+
+    driver: bridge
+
+    internal: true
