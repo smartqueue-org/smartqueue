@@ -1,218 +1,156 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
-using Npgsql;
-using NpgsqlTypes;
-using QueueApi.Data;
+using System.Net;
+using System.Net.Http.Json;
 
 namespace QueueApi.Services;
 
 public class ProfileLookup : IProfileLookup
 {
-    private readonly QueueDbContext _context;
+    private readonly HttpClient _client;
 
-    public ProfileLookup(QueueDbContext context)
+    private const string BasePath = "api/internal/profiles";
+
+    public ProfileLookup(HttpClient client)
     {
-        _context = context;
+        _client = client;
     }
 
-    public async Task<string?> GetOrganizationNameAsync(Guid organizationId)
+    public async Task<string?> GetOrganizationNameAsync(
+        Guid organizationId)
     {
         var names = await GetOrganizationNamesAsync([organizationId]);
 
-        return names.TryGetValue(organizationId, out var name) ? name : null;
+        return names.TryGetValue(organizationId, out var name)
+            ? name
+            : null;
     }
 
-    public async Task<IReadOnlyDictionary<Guid, string>> GetOrganizationNamesAsync(
-        IEnumerable<Guid> organizationIds)
+    public async Task<IReadOnlyDictionary<Guid, string>>
+        GetOrganizationNamesAsync(IEnumerable<Guid> organizationIds)
     {
-        return await QueryNamesAsync(
-            """
-            SELECT "Id", "Name"
-            FROM profile.organizations
-            WHERE "Id" = ANY(@ids)
-            """,
-            organizationIds);
+        var ids = NormalizeIds(organizationIds);
+
+        if (ids.Length == 0)
+            return new Dictionary<Guid, string>();
+
+        using var response = await _client.PostAsJsonAsync(
+            $"{BasePath}/organizations/batch",
+            ids);
+
+        response.EnsureSuccessStatusCode();
+
+        var organizations =
+            await response.Content.ReadFromJsonAsync<List<OrganizationName>>()
+            ?? throw new InvalidOperationException(
+                "ProfileApi returned an invalid organization response.");
+
+        return organizations.ToDictionary(x => x.Id, x => x.Name);
     }
 
-    public async Task<ProfileUser?> GetUserAsync(Guid userId)
+    public Task<ProfileUser?> GetUserAsync(Guid userId)
     {
-        var users = await QueryUsersAsync([userId]);
-
-        return users.TryGetValue(userId, out var user) ? user : null;
+        return GetOrDefaultAsync<ProfileUser>(
+            $"{BasePath}/users/{userId}");
     }
 
-    public async Task<ProfileUser?> GetUserByClerkIdAsync(string clerkUserId)
+    public Task<ProfileUser?> GetUserByClerkIdAsync(
+        string clerkUserId)
     {
         if (string.IsNullOrWhiteSpace(clerkUserId))
-            return null;
+            return Task.FromResult<ProfileUser?>(null);
 
-        var connection = await OpenConnectionAsync();
-
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT "Id", "FirstName", "LastName", "Role"
-            FROM profile.user_profiles
-            WHERE "ClerkUserId" = @clerkUserId
-            LIMIT 1
-            """,
-            connection)
-        {
-            Transaction = CurrentTransaction()
-        };
-
-        command.Parameters.AddWithValue("clerkUserId", clerkUserId);
-
-        await using var reader = await command.ExecuteReaderAsync();
-
-        if (!await reader.ReadAsync())
-            return null;
-
-        return new ProfileUser
-        {
-            Id = reader.GetGuid(0),
-            FirstName = reader.GetString(1),
-            LastName = reader.GetString(2),
-            Role = reader.GetString(3)
-        };
+        return GetOrDefaultAsync<ProfileUser>(
+            $"{BasePath}/users/by-clerk/{Uri.EscapeDataString(clerkUserId)}");
     }
 
-    public async Task<string?> GetOrganizationRoleAsync(Guid userId, Guid organizationId)
+    public async Task<string?> GetOrganizationRoleAsync(
+        Guid userId,
+        Guid organizationId)
     {
-        var user = await GetUserAsync(userId);
+        var result = await GetOrDefaultAsync<RoleResponse>(
+            $"{BasePath}/users/{userId}/organizations/{organizationId}/role");
 
-        if (user is null)
-            return null;
-
-        if (user.Role == OrganizationRoles.SuperAdmin)
-            return OrganizationRoles.SuperAdmin;
-
-        var connection = await OpenConnectionAsync();
-
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT "Role"
-            FROM profile.organization_memberships
-            WHERE "UserId" = @userId AND "OrganizationId" = @organizationId
-            LIMIT 1
-            """,
-            connection)
-        {
-            Transaction = CurrentTransaction()
-        };
-
-        command.Parameters.AddWithValue("userId", userId);
-        command.Parameters.AddWithValue("organizationId", organizationId);
-
-        var role = await command.ExecuteScalarAsync();
-
-        return role as string;
+        return result?.Role;
     }
 
-    public async Task<IReadOnlyDictionary<Guid, string>> GetUserNamesAsync(
-        IEnumerable<Guid> userIds)
+    public async Task<bool> HasOperationalMembershipAsync(Guid userId)
     {
-        var users = await QueryUsersAsync(userIds);
+        using var response = await _client.GetAsync(
+            $"{BasePath}/users/{userId}/operational-membership");
+
+        response.EnsureSuccessStatusCode();
+
+        return await response.Content.ReadFromJsonAsync<bool>();
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, string>>
+        GetUserNamesAsync(IEnumerable<Guid> userIds)
+    {
+        var ids = NormalizeIds(userIds);
+
+        if (ids.Length == 0)
+            return new Dictionary<Guid, string>();
+
+        using var response = await _client.PostAsJsonAsync(
+            $"{BasePath}/users/batch",
+            ids);
+
+        response.EnsureSuccessStatusCode();
+
+        var users =
+            await response.Content.ReadFromJsonAsync<List<ProfileUser>>()
+            ?? throw new InvalidOperationException(
+                "ProfileApi returned an invalid user response.");
 
         return users.ToDictionary(
-            pair => pair.Key,
-            pair => $"{pair.Value.FirstName} {pair.Value.LastName}".Trim());
+            x => x.Id,
+            x => $"{x.FirstName} {x.LastName}".Trim());
     }
 
-    public Task<bool> HasOperationalMembershipAsync(Guid userId)
+    private async Task<T?> GetOrDefaultAsync<T>(string path)
+        where T : class
     {
-        return _context.Database.SqlQuery<bool>($"""
-            SELECT EXISTS (
-                SELECT 1 FROM profile.organization_memberships
-                WHERE "UserId" = {userId}
-                  AND "Role" IN ({OrganizationRoles.Staff}, {OrganizationRoles.OrganizationAdmin})
-            ) AS "Value"
-            """).SingleAsync();
+        using var response = await _client.GetAsync(path);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+
+        response.EnsureSuccessStatusCode();
+
+        return await response.Content.ReadFromJsonAsync<T>()
+            ?? throw new InvalidOperationException(
+                "ProfileApi returned an invalid response.");
     }
 
-    private async Task<Dictionary<Guid, string>> QueryNamesAsync(
-        string sql,
-        IEnumerable<Guid> ids)
+    private static Guid[] NormalizeIds(IEnumerable<Guid> ids)
     {
-        var rows = new Dictionary<Guid, string>();
-
-        await QueryAsync(sql, ids, reader =>
-        {
-            rows[reader.GetGuid(0)] = reader.GetString(1);
-        });
-
-        return rows;
-    }
-
-    private async Task<Dictionary<Guid, ProfileUser>> QueryUsersAsync(
-        IEnumerable<Guid> ids)
-    {
-        var users = new Dictionary<Guid, ProfileUser>();
-
-        await QueryAsync(
-            """
-            SELECT "Id", "FirstName", "LastName", "Role"
-            FROM profile.user_profiles
-            WHERE "Id" = ANY(@ids)
-            """,
-            ids,
-            reader =>
-            {
-                var id = reader.GetGuid(0);
-
-                users[id] = new ProfileUser
-                {
-                    Id = id,
-                    FirstName = reader.GetString(1),
-                    LastName = reader.GetString(2),
-                    Role = reader.GetString(3)
-                };
-            });
-
-        return users;
-    }
-
-    private async Task QueryAsync(
-        string sql,
-        IEnumerable<Guid> ids,
-        Action<NpgsqlDataReader> read)
-    {
-        var idList = ids
+        return ids
             .Where(id => id != Guid.Empty)
             .Distinct()
             .ToArray();
-
-        if (idList.Length == 0)
-            return;
-
-        var connection = await OpenConnectionAsync();
-
-        await using var command = new NpgsqlCommand(sql, connection)
-        {
-            Transaction = CurrentTransaction()
-        };
-
-        command.Parameters.Add(
-            new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
-            {
-                Value = idList
-            });
-
-        await using var reader = await command.ExecuteReaderAsync();
-
-        while (await reader.ReadAsync())
-            read(reader);
     }
 
-    private async Task<NpgsqlConnection> OpenConnectionAsync()
+    private sealed class OrganizationName
     {
-        var connection = (NpgsqlConnection)_context.Database.GetDbConnection();
+        public Guid Id { get; init; }
 
-        if (connection.State != System.Data.ConnectionState.Open)
-            await connection.OpenAsync();
-
-        return connection;
+        public string Name { get; init; } = string.Empty;
     }
 
-    private NpgsqlTransaction? CurrentTransaction() =>
-        _context.Database.CurrentTransaction?.GetDbTransaction() as NpgsqlTransaction;
+    private sealed class RoleResponse
+    {
+        public string Role { get; init; } = string.Empty;
+    }
+    
+    public async Task<bool> DeleteOrganizationAsync(Guid organizationId)
+    {
+        using var response = await _client.DeleteAsync(
+            $"{BasePath}/organizations/{organizationId}");
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return false;
+
+        response.EnsureSuccessStatusCode();
+
+        return true;
+    }
 }

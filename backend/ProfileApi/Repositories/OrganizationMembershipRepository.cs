@@ -33,8 +33,8 @@ public class OrganizationMembershipRepository
             .FirstOrDefaultAsync(x => x.Id == id);
     }
 
-    public async Task<List<OrganizationMembership>> GetByOrganizationAsync(
-        Guid organizationId)
+    public async Task<List<OrganizationMembership>>
+        GetByOrganizationAsync(Guid organizationId)
     {
         return await _context.OrganizationMemberships
             .AsNoTracking()
@@ -44,8 +44,8 @@ public class OrganizationMembershipRepository
             .ToListAsync();
     }
 
-    public async Task<List<OrganizationMembership>> GetByUserAsync(
-        Guid userId)
+    public async Task<List<OrganizationMembership>>
+        GetByUserAsync(Guid userId)
     {
         return await _context.OrganizationMemberships
             .AsNoTracking()
@@ -54,10 +54,11 @@ public class OrganizationMembershipRepository
             .Where(x => x.UserId == userId)
             .ToListAsync();
     }
-    
-    public async Task<OrganizationMembership?> GetByUserAndOrganizationAsync(
-        Guid userId,
-        Guid organizationId)
+
+    public async Task<OrganizationMembership?>
+        GetByUserAndOrganizationAsync(
+            Guid userId,
+            Guid organizationId)
     {
         return await _context.OrganizationMemberships
             .AsNoTracking()
@@ -72,7 +73,8 @@ public class OrganizationMembershipRepository
             .AnyAsync(x => x.Id == userId);
     }
 
-    public async Task<bool> OrganizationExistsAsync(Guid organizationId)
+    public async Task<bool> OrganizationExistsAsync(
+        Guid organizationId)
     {
         return await _context.Organizations
             .AnyAsync(x => x.Id == organizationId);
@@ -100,7 +102,9 @@ public class OrganizationMembershipRepository
 
     public async Task<bool> UpdateRoleAsync(Guid id, UserRole role)
     {
-        await using var transaction = await _context.Database.BeginTransactionAsync();
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync();
+
         var membership = await _context.OrganizationMemberships
             .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == id);
@@ -108,25 +112,32 @@ public class OrganizationMembershipRepository
         if (membership is null)
             return false;
 
-        await LockCounterAssignmentsAsync(membership.UserId);
-
         var updated = await _context.OrganizationMemberships
-            .Where(item => item.Id == id)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Role, role));
+            .Where(x => x.Id == id)
+            .ExecuteUpdateAsync(setters =>
+                setters.SetProperty(x => x.Role, role));
 
         if (updated == 0)
             return false;
 
         if (role == UserRole.Visitor)
-            await ReleaseCounterAssignmentAsync(membership);
+        {
+            AddCleanupEvent(
+                membership.UserId,
+                membership.OrganizationId);
+        }
 
+        await _context.SaveChangesAsync();
         await transaction.CommitAsync();
+
         return true;
     }
 
     public async Task<bool> DeleteAsync(Guid id)
     {
-        await using var transaction = await _context.Database.BeginTransactionAsync();
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync();
+
         var membership = await _context.OrganizationMemberships
             .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == id);
@@ -134,53 +145,32 @@ public class OrganizationMembershipRepository
         if (membership is null)
             return false;
 
-        await LockCounterAssignmentsAsync(membership.UserId);
-
         var deleted = await _context.OrganizationMemberships
-            .Where(item => item.Id == id)
+            .Where(x => x.Id == id)
             .ExecuteDeleteAsync();
 
         if (deleted == 0)
             return false;
 
-        await ReleaseCounterAssignmentAsync(membership);
+        AddCleanupEvent(
+            membership.UserId,
+            membership.OrganizationId);
+
+        await _context.SaveChangesAsync();
         await transaction.CommitAsync();
+
         return true;
     }
 
-    private Task LockCounterAssignmentsAsync(Guid userId)
+    private void AddCleanupEvent(
+        Guid userId,
+        Guid organizationId)
     {
-        // Same transaction lock as QueueApi's counter assignment creation.
-        return _context.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT pg_advisory_xact_lock(hashtextextended('smartqueue.counter-assignment:' || CAST({userId} AS text), 0))
-            """);
-    }
-
-    private async Task ReleaseCounterAssignmentAsync(OrganizationMembership membership)
-    {
-        // ProfileApi can run before QueueApi creates its tables.
-        var assignmentTableExists = await _context.Database.SqlQuery<bool>($"""
-            SELECT to_regclass('queue.counter_assignments') IS NOT NULL AS "Value"
-            """).SingleAsync();
-
-        if (!assignmentTableExists)
-            return;
-
-        var superAdmin = await _context.UserProfiles.AnyAsync(
-            user => user.Id == membership.UserId && user.Role == UserRole.SuperAdmin);
-
-        if (superAdmin)
-            return;
-
-        await _context.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE queue.counter_assignments AS assignment
-            SET "EndedAt" = statement_timestamp()
-            FROM queue.counters AS counter
-            JOIN queue.queues AS queue ON queue."Id" = counter."QueueId"
-            WHERE assignment."CounterId" = counter."Id"
-              AND assignment."StaffUserId" = {membership.UserId}
-              AND assignment."EndedAt" IS NULL
-              AND queue."OrganizationId" = {membership.OrganizationId}
-            """);
+        _context.MembershipOutboxEvents.Add(
+            new MembershipOutboxEvent
+            {
+                UserId = userId,
+                OrganizationId = organizationId
+            });
     }
 }

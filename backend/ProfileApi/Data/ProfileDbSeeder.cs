@@ -16,6 +16,10 @@ public static class ProfileDbSeeder
     public static async Task SeedAsync(ProfileDbContext context)
     {
         await context.Database.MigrateAsync();
+        
+        await using var transaction =
+
+            await context.Database.BeginTransactionAsync();
 
         // 1. Create organization
         if (!await context.Organizations.AnyAsync(x => x.Id == OrganizationId))
@@ -68,6 +72,8 @@ public static class ProfileDbSeeder
         // Boss is SuperAdmin globally and needs no organization membership.
 
         await context.SaveChangesAsync();
+        
+        await transaction.CommitAsync();
 
         Console.WriteLine("Profile seed ready.");
         Console.WriteLine($"OrganizationAdmin: Morgan ({MorganOrgAdminId})");

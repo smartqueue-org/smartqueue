@@ -121,6 +121,26 @@ namespace QueueApi.Migrations
                     b.ToTable("notifications", "queue");
                 });
 
+            modelBuilder.Entity("QueueApi.Models.OrganizationDeletion", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OrganizationId");
+
+                    b.HasIndex("RequestedAt")
+                        .HasFilter("\"CompletedAt\" IS NULL");
+
+                    b.ToTable("organization_deletions", "queue");
+                });
+
             modelBuilder.Entity("QueueApi.Models.OutboxEvent", b =>
                 {
                     b.Property<Guid>("Id")

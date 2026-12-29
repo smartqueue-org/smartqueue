@@ -7,10 +7,31 @@ public class ApiExceptionFilter : IExceptionFilter
 {
     public void OnException(ExceptionContext context)
     {
-        if (context.Exception is not ConflictException conflict)
-            return;
+        switch (context.Exception)
+        {
+            case ConflictException conflict:
+                context.Result =
+                    new ConflictObjectResult(conflict.Message);
 
-        context.Result = new ConflictObjectResult(conflict.Message);
-        context.ExceptionHandled = true;
+                context.ExceptionHandled = true;
+                break;
+
+            case HttpRequestException:
+            case TaskCanceledException
+                when !context.HttpContext.RequestAborted.IsCancellationRequested:
+
+                context.Result = new ObjectResult(new ProblemDetails
+                {
+                    Status = StatusCodes.Status503ServiceUnavailable,
+                    Title = "Dependent service unavailable",
+                    Detail = "A required service could not complete the request."
+                })
+                {
+                    StatusCode = StatusCodes.Status503ServiceUnavailable
+                };
+
+                context.ExceptionHandled = true;
+                break;
+        }
     }
 }

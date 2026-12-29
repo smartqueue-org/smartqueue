@@ -5,23 +5,29 @@ namespace ProfileApi.Data;
 
 public class ProfileDbContext : DbContext
 {
-    public ProfileDbContext(DbContextOptions<ProfileDbContext> options)
+    public ProfileDbContext(
+        DbContextOptions<ProfileDbContext> options)
         : base(options)
     {
     }
 
-    public DbSet<Organization> Organizations => Set<Organization>();
+    public DbSet<Organization> Organizations =>
+        Set<Organization>();
 
-    public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
-    public DbSet<OrganizationMembership> OrganizationMemberships
-        => Set<OrganizationMembership>();
+    public DbSet<UserProfile> UserProfiles =>
+        Set<UserProfile>();
+
+    public DbSet<OrganizationMembership> OrganizationMemberships =>
+        Set<OrganizationMembership>();
+
+    public DbSet<MembershipOutboxEvent> MembershipOutboxEvents =>
+        Set<MembershipOutboxEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // All tables belong to the "profile" schema
         modelBuilder.HasDefaultSchema("profile");
 
-        // ORGANIZATIONS TABLE
+        // Organizations
         modelBuilder.Entity<Organization>(entity =>
         {
             entity.ToTable("organizations");
@@ -36,17 +42,14 @@ public class ProfileDbContext : DbContext
                 .IsRequired();
         });
 
-        // USER_PROFILES TABLE
+        // User profiles
         modelBuilder.Entity<UserProfile>(entity =>
         {
             entity.ToTable("user_profiles");
 
             entity.HasKey(x => x.Id);
-            
-            
-            
+
             entity.Property(x => x.ClerkUserId)
-                
                 .HasMaxLength(255);
 
             entity.HasIndex(x => x.ClerkUserId)
@@ -67,7 +70,6 @@ public class ProfileDbContext : DbContext
             entity.HasIndex(x => x.Email)
                 .IsUnique();
 
-            // Store enum as text: Visitor, Staff, Organization Admin, System Admin
             entity.Property(x => x.Role)
                 .HasConversion<string>()
                 .HasMaxLength(20)
@@ -76,16 +78,20 @@ public class ProfileDbContext : DbContext
             entity.Property(x => x.CreatedAt)
                 .IsRequired();
         });
-        
-        //Org Membership Table
+
+        // Organization memberships
         modelBuilder.Entity<OrganizationMembership>(entity =>
         {
             entity.ToTable("organization_memberships");
 
             entity.HasKey(x => x.Id);
 
-            entity.HasIndex(x => new { x.UserId, x.OrganizationId })
-                .IsUnique();
+            entity.HasIndex(x => new
+            {
+                x.UserId,
+                x.OrganizationId
+            })
+            .IsUnique();
 
             entity.HasOne(x => x.User)
                 .WithMany()
@@ -104,6 +110,36 @@ public class ProfileDbContext : DbContext
 
             entity.Property(x => x.CreatedAt)
                 .IsRequired();
+        });
+
+        // Membership outbox
+        modelBuilder.Entity<MembershipOutboxEvent>(entity =>
+        {
+            entity.ToTable("membership_outbox_events");
+
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.UserId)
+                .IsRequired();
+
+            entity.Property(x => x.OrganizationId)
+                .IsRequired();
+
+            entity.Property(x => x.OccurredAt)
+                .IsRequired();
+
+            entity.Property(x => x.NextAttemptAt)
+                .IsRequired();
+
+            entity.Property(x => x.LastError)
+                .HasMaxLength(2000);
+
+            entity.HasIndex(x => new
+            {
+                x.NextAttemptAt,
+                x.OccurredAt
+            })
+            .HasFilter("\"ProcessedAt\" IS NULL");
         });
     }
 }

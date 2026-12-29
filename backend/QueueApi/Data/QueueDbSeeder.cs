@@ -27,6 +27,8 @@ public static class QueueDbSeeder
     public static async Task SeedAsync(QueueDbContext context)
     {
         await context.Database.MigrateAsync();
+        await using var transaction =
+            await context.Database.BeginTransactionAsync();
 
         var now = DateTime.UtcNow;
         var today = DateOnly.FromDateTime(now);
@@ -84,7 +86,8 @@ public static class QueueDbSeeder
             new QueueDailyCounter { QueueId = FinancialAidQueueId, TicketDate = today, LastNumber = 1 });
 
         await context.SaveChangesAsync();
-
+        await transaction.CommitAsync();
+        
         Console.WriteLine("Queue seed ready.");
         Console.WriteLine($"Registrar queue {RegistrarQueueId} is open. Next ticket is {FirstWaitingTicketId} (REG5).");
         Console.WriteLine($"Counter 1 {RegistrarCounter1Id} is staffed by Sam and can call next.");
